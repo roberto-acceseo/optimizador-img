@@ -1,0 +1,300 @@
+<div class="tarjeta docs">
+<p class="aviso-docs">Esta página es para quien revisa o adapta la herramienta (desarrollo y sistemas). Explica qué hace cada modo,
+qué toca en el servidor y en la base de datos, cómo se deshace y qué hay que ajustar según el servidor.
+El código está en <code>herramientas/optimizador-imagenes/app/</code>. Las pruebas, en <code>tests/</code>.</p>
+
+<ul class="indice">
+  <li><a href="#d-arquitectura">Arquitectura</a></li>
+  <li><a href="#d-flujo">Flujo seguro común</a></li>
+  <li><a href="#d-deteccion">Detección del CMS</a></li>
+  <li><a href="#d-modos">Modos</a></li>
+  <li><a href="#d-ayudantes">Los ayudantes temporales</a></li>
+  <li><a href="#d-bd">Qué cambia en la base de datos</a></li>
+  <li><a href="#d-htaccess">Qué cambia en los .htaccess</a></li>
+  <li><a href="#d-servidor">Adaptarlo al servidor</a></li>
+  <li><a href="#d-restaurar">Restaurar</a></li>
+  <li><a href="#d-datos">Datos locales</a></li>
+  <li><a href="#d-api">API</a></li>
+  <li><a href="#d-pruebas">Pruebas</a></li>
+  <li><a href="#d-ampliar">Añadir otro CMS</a></li>
+  <li><a href="#d-limites">Límites conocidos</a></li>
+</ul>
+
+<h2 id="d-arquitectura">Arquitectura</h2>
+<p>Una aplicación local: servidor en Python (FastAPI) y una interfaz en HTML y JavaScript sin dependencias. Corre en el
+equipo de quien la usa (<code>python -m app</code> o <code>docker compose up</code>) y escucha solo en <code>127.0.0.1</code>.
+En el servidor de la web no se instala nada de forma permanente.</p>
+<table>
+  <tr><th>Archivo</th><th>Qué hace</th></tr>
+  <tr><td><code>conexion.py</code>, <code>conexion_ftp.py</code></td><td>Acceso a archivos por SFTP (paramiko), FTP/FTPS (ftplib) o carpeta local. Subida atómica: temporal y renombrado, conservando permisos.</td></tr>
+  <tr><td><code>imagenes.py</code></td><td>ImageMagick 6 o 7 (y pngquant si está). Nunca amplía. Conserva el perfil de color.</td></tr>
+  <tr><td><code>trabajos.py</code></td><td>Trabajos en segundo plano, recomprimir, crear copia WebP, lotes y restaurar.</td></tr>
+  <tr><td><code>detectar.py</code></td><td>Detección del CMS y de los modos que tienen sentido.</td></tr>
+  <tr><td><code>wordpress.py</code> + <code>ayudante.php</code></td><td>Modo WordPress (mu-plugin temporal).</td></tr>
+  <tr><td><code>contenido.py</code> + <code>ayudante_bd.php</code></td><td>Modo contenido para PrestaShop, Joomla y Drupal (script temporal en la raíz).</td></tr>
+  <tr><td><code>estatica.py</code></td><td>Web estática: cambia rutas en HTML, CSS y JS por la conexión de archivos.</td></tr>
+  <tr><td><code>catalogo.py</code></td><td>Catálogo de PrestaShop: regla del .htaccess que entrega WebP con la misma URL.</td></tr>
+  <tr><td><code>servidor.py</code></td><td>Comprueba en vivo que el servidor entrega los .webp y, si un .htaccess lo impide, lo permite.</td></tr>
+  <tr><td><code>main.py</code></td><td>API y servidor de la interfaz.</td></tr>
+</table>
+
+<h2 id="d-flujo">Flujo seguro común</h2>
+<ol>
+  <li><b>Listar.</b> Solo lectura.</li>
+  <li><b>Simular.</b> Descarga a la caché local, optimiza en local y, en los modos que cambian la web, <b>ensaya</b> el cambio
+    de referencias sin escribir (el ayudante se sube, cuenta y se retira). No se sube ninguna imagen.</li>
+  <li><b>Aplicar.</b> Comprueba que cada archivo sigue igual que en la simulación (tamaño y fecha, o hash en los textos),
+    guarda copia del original en el equipo, sube, verifica y registra todo en <code>registro.json</code> del lote.</li>
+  <li><b>Restaurar.</b> Por lote. Si algo ha cambiado después en el servidor, no se toca (comprobación optimista).</li>
+</ol>
+<p>En los modos que cambian la web, <b>antes de tocar ninguna referencia</b> se piden por URL algunos .webp recién subidos.
+Si el servidor no los entrega (403, 404, tipo HTML), se intenta permitirlos (ver <a href="#d-htaccess">.htaccess</a>) y,
+si sigue fallando, se retiran los .webp y <b>no se cambia nada en la web</b>.</p>
+
+<h2 id="d-deteccion">Detección del CMS</h2>
+<p>Al conectar, <code>detectar.py</code> mira archivos de la carpeta raíz del proyecto. No ejecuta nada en el servidor.</p>
+<table>
+  <tr><th>CMS</th><th>Se reconoce por</th><th>Versión leída de</th></tr>
+  <tr><td>WordPress</td><td><code>wp-config.php</code></td><td><code>wp-includes/version.php</code></td></tr>
+  <tr><td>PrestaShop 1.7 y 8</td><td><code>app/AppKernel.php</code> + <code>app/config/parameters.php</code></td><td><code>AppKernel.php</code> o <code>src/Core/Version.php</code></td></tr>
+  <tr><td>PrestaShop 1.6</td><td><code>config/settings.inc.php</code></td><td><code>_PS_VERSION_</code></td></tr>
+  <tr><td>Joomla</td><td><code>configuration.php</code> + <code>libraries/src/Version.php</code></td><td>Constantes de <code>Version.php</code></td></tr>
+  <tr><td>Drupal</td><td><code>sites/default/settings.php</code></td><td><code>core/lib/Drupal.php</code></td></tr>
+  <tr><td>Estática</td><td><code>index.html</code> sin <code>index.php</code></td><td>-</td></tr>
+</table>
+<p>Si se equivoca, en el proyecto se puede fijar el tipo de web a mano (campo "Tipo de web").</p>
+
+<h2 id="d-modos">Modos</h2>
+<table>
+  <tr><th>Modo</th><th>Para</th><th>Cambia URLs</th><th>Toca la base de datos</th></tr>
+  <tr><td>Recomprimir</td><td>Cualquier web</td><td>No (mismo nombre y formato)</td><td>No</td></tr>
+  <tr><td>Crear copia WebP al lado</td><td>Cualquier web</td><td>No (crea <code>foto.webp</code> junto a <code>foto.jpg</code>)</td><td>No</td></tr>
+  <tr><td>Convertir y cambiar la web (WordPress)</td><td>WordPress</td><td>Sí</td><td>Sí, con el ayudante</td></tr>
+  <tr><td>Convertir y cambiar la web (contenido)</td><td>PrestaShop, Joomla, Drupal</td><td>Sí</td><td>Sí, con el ayudante</td></tr>
+  <tr><td>Convertir y cambiar la web (HTML, CSS y JS)</td><td>Web estática</td><td>Sí</td><td>No (cambia archivos)</td></tr>
+  <tr><td>Regla del servidor</td><td>Catálogo de PrestaShop</td><td>No</td><td>No (cambia el .htaccess)</td></tr>
+</table>
+
+<h3>WordPress</h3>
+<p>Convierte cada imagen de la biblioteca con todos sus tamaños (y el original si hay <code>-scaled</code>). La ficha conserva su ID:
+se actualizan <code>_wp_attached_file</code>, <code>_wp_attachment_metadata</code> y <code>post_mime_type</code>. Después se cambian
+las rutas <code>uploads/...</code> en todas las tablas con el prefijo de WordPress, respetando datos serializados y JSON escapado
+(Elementor). No se tocan <code>guid</code> ni revisiones. Vacía cachés (WordPress, Elementor, WP Rocket, LiteSpeed, W3TC, WP Super Cache, SiteGround).</p>
+
+<h3>PrestaShop, Joomla y Drupal (contenido)</h3>
+<p>Para imágenes que el contenido enlaza por su ruta: páginas CMS, descripciones, banners, módulos (PrestaShop),
+artículos, módulos y campos de imagen (Joomla), contenidos (Drupal). Busca la ruta relativa a la raíz (<code>img/cms/a.jpg</code>,
+<code>images/a.jpg</code>) en todas las columnas de texto de las tablas con el prefijo del CMS, salvo registros y estadísticas.</p>
+<ul>
+  <li>Delante de la ruta no puede haber letra, cifra, <code>_</code> ni <code>-</code> (no confunde <code>otraimg/cms/a.jpg</code>);
+    detrás, nada que alargue el nombre (no confunde <code>a.jpgx</code>).</li>
+  <li>Joomla 4 y 5 guardan también <code>#joomlaImage://local-images/...</code>: se cambia a la vez.</li>
+  <li><b>No se convierten</b>: las imágenes sin ninguna referencia (las usará el tema o nadie), las que un módulo guarda solo por
+    su nombre (por ejemplo el slider de PrestaShop: <code>sample-1.jpg</code>; cambiarlas rompería el módulo) y, en PrestaShop,
+    las de catálogo (<code>img/p</code>, <code>img/c</code>, <code>img/m</code>, <code>img/su</code>, <code>img/st</code>...).</li>
+  <li>Las páginas que se verifican en vivo salen de las filas cambiadas: <code>index.php?controller=cms&amp;id_cms=N</code>,
+    <code>controller=product</code>, <code>controller=category</code> (PrestaShop), <code>option=com_content&amp;view=article&amp;id=N</code> (Joomla)
+    y la portada.</li>
+</ul>
+
+<h3>Web estática</h3>
+<p>Lee los <code>.html</code>, <code>.htm</code>, <code>.css</code>, <code>.js</code>, <code>.json</code>, <code>.xml</code>, <code>.php</code> y
+<code>.shtml</code> de hasta 5 MB. Cada ruta de imagen se resuelve como lo haría el navegador: relativa al archivo, desde la raíz
+o con el dominio (con o sin <code>www</code>). Las de otros dominios no se tocan. En los JS, las rutas relativas se prueban
+también desde la raíz. Se aplican todas las imágenes de la simulación juntas.</p>
+
+<h3>Catálogo de PrestaShop</h3>
+<p>PrestaShop monta la URL de las fotos de producto (<code>/123-home_default/nombre.jpg</code>) con <code>.jpg</code> fijo en su código:
+no hay referencias que cambiar. Se crean copias <code>.webp</code> junto a cada miniatura y una regla las entrega a los navegadores
+que envían <code>Accept: image/webp</code>. La URL no cambia y los demás navegadores siguen recibiendo el JPG.</p>
+<ul>
+  <li><b>PrestaShop 1.6 y 1.7:</b> es la forma limpia (no tienen WebP propio).</li>
+  <li><b>PrestaShop 8:</b> tiene WebP propio, pero solo si se activa la función experimental <code>multiple_image_format</code>
+    (Parámetros avanzados &gt; Funciones nuevas y experimentales), se marca WebP en Diseño &gt; Ajustes de imágenes y se regeneran
+    miniaturas, y además el tema debe pintar <code>&lt;source type="image/webp"&gt;</code>. La revisión de la herramienta lo comprueba
+    (tabla <code>feature_flag</code>, <code>PS_IMAGE_FORMAT</code> y la plantilla del tema). Si está activo y el tema lo usa, no hace falta la regla.</li>
+  <li>Si se <b>regeneran miniaturas</b> o cambian las medidas de un tipo de imagen, las copias .webp quedan antiguas: hay que volver a crearlas.
+    Si se borra un producto, sus .webp quedan huérfanos (no molestan: los ID no se reutilizan).</li>
+</ul>
+
+<h2 id="d-ayudantes">Los ayudantes temporales</h2>
+<p>Cuando hace falta tocar la base de datos y no hay SSH ni WP-CLI, la herramienta sube un archivo PHP, lo usa unos minutos y lo borra.
+Así no hay que pedir acceso a la base de datos: el ayudante usa la conexión que ya tiene el CMS.</p>
+<table>
+  <tr><th></th><th><code>ayudante.php</code> (WordPress)</th><th><code>ayudante_bd.php</code> (PrestaShop, Joomla, Drupal)</th></tr>
+  <tr><td>Dónde se sube</td><td><code>wp-content/mu-plugins/acc-opt-&lt;id&gt;.php</code></td><td><code>&lt;raíz&gt;/acc-opt-&lt;id&gt;.php</code></td></tr>
+  <tr><td>Cómo se llama</td><td>POST a la portada</td><td>POST a su propia URL</td></tr>
+  <tr><td>Base de datos</td><td><code>$wpdb</code></td><td>PDO, con los datos de <code>parameters.php</code>, <code>settings.inc.php</code>, <code>configuration.php</code> o <code>settings.php</code></td></tr>
+  <tr><td>PHP mínimo</td><td>El de WordPress</td><td>5.6 (tiendas PrestaShop 1.6 antiguas)</td></tr>
+</table>
+<h3>Garantías</h3>
+<ul>
+  <li><b>Firma:</b> cada petición lleva HMAC-SHA256 con una clave aleatoria de 256 bits que solo conocen la herramienta y ese archivo.
+    Sin firma correcta responde 404 (o, en WordPress, no hace nada). El nombre del parámetro también es aleatorio.</li>
+  <li><b>Un solo uso:</b> cada petición lleva un <code>nonce</code> que se guarda (transient en WordPress, archivo en la carpeta temporal
+    de PHP en los demás) y una marca de tiempo con 5 minutos de margen.</li>
+  <li><b>Caducidad:</b> la hora límite va escrita en el archivo. Pasada la hora, se borra solo en la siguiente visita.</li>
+  <li><b>Lista cerrada de acciones:</b> <code>estado</code>, <code>adjuntos</code>, <code>registrar</code>, <code>reemplazar</code>,
+    <code>nombres</code>, <code>restaurar</code>, <code>urls</code>, <code>cache</code>, <code>retirar</code>. No ejecuta SQL ni PHP que le llegue.
+    Los nombres de tabla y columna se comprueban contra los que existen.</li>
+  <li><b>Nada se guarda en la web:</b> la copia de cada fila cambiada viaja en la respuesta y se guarda en el equipo.</li>
+  <li><b>Siempre se retira:</b> la herramienta pide <code>retirar</code>, borra el archivo por la conexión si sigue ahí y comprueba que ya no está.
+    Si no pudiera, lo dice con la ruta exacta para borrarlo a mano.</li>
+  <li><b>Datos serializados:</b> se abren sin permitir clases (<code>allowed_classes =&gt; false</code>; en PHP 5 no se abre nada que lleve objetos).
+    Si la ruta está dentro de un objeto, esa fila no se toca y sale como "problema" en la simulación.</li>
+</ul>
+
+<h2 id="d-bd">Qué cambia en la base de datos</h2>
+<ul>
+  <li>Solo filas que contienen la ruta antigua exacta. Cada <code>UPDATE</code> lleva en el <code>WHERE</code> la clave primaria
+    (simple o compuesta, como las tablas <code>_lang</code> de PrestaShop) <b>y el valor anterior</b>: si alguien lo cambió entre medias, no se toca.</li>
+  <li>Tablas sin clave primaria: no se tocan y salen como problema.</li>
+  <li>Se saltan registros y estadísticas (<code>connections</code>, <code>guest</code>, <code>log</code>, <code>pagenotfound</code>,
+    <code>search_index</code>, <code>cart</code>, <code>action_logs</code>, <code>session</code>, <code>cache_*</code>...).</li>
+  <li>Cachés que se vacían: Smarty de PrestaShop (<code>cache/smarty</code>, <code>var/cache/*/smarty</code> y las tablas <code>smarty_cache</code>),
+    <code>cache/</code> y <code>administrator/cache/</code> de Joomla, tablas <code>cache_*</code> de Drupal, y OPcache.</li>
+</ul>
+
+<h2 id="d-htaccess">Qué cambia en los .htaccess</h2>
+<h3>Permitir WebP donde hay lista de extensiones</h3>
+<p>PrestaShop 1.6 (<code>img/cms/.htaccess</code>) y 1.7 (<code>img/.htaccess</code>) solo dejan servir una lista de extensiones y <b>no incluye webp</b>:
+el servidor responde 403. Si la comprobación en vivo falla, la herramienta busca en las carpetas de la imagen (hasta la raíz) un
+<code>&lt;Files ~ "...\.(jpg|jpeg|...)$"&gt;</code> o <code>&lt;FilesMatch&gt;</code> sin webp y añade <code>|webp</code>. Copia del original en el lote.</p>
+<h3>Tipo image/webp</h3>
+<p>Algunos Apache antiguos entregan los .webp sin <code>Content-Type</code>. Si pasa, se añade al .htaccess más cercano:</p>
+<pre class="codigo"># BEGIN acceseo-webp-tipo (Optimizador de imagenes)
+&lt;IfModule mod_mime.c&gt;
+AddType image/webp .webp
+&lt;/IfModule&gt;
+# END acceseo-webp-tipo</pre>
+<h3>Regla del catálogo (PrestaShop)</h3>
+<p>Se pone <b>antes</b> de <code># ~~start~~</code>. PrestaShop conserva lo que hay fuera de su bloque cuando regenera el .htaccess
+(Preferencias &gt; Tráfico y SEO).</p>
+<pre class="codigo"># BEGIN acceseo-webp (Optimizador de imagenes)
+&lt;IfModule mod_rewrite.c&gt;
+RewriteEngine On
+RewriteCond %{HTTP_ACCEPT} image/webp
+RewriteCond %{REQUEST_FILENAME} ^(.+)\.(jpe?g|png)$
+RewriteCond %1.webp -f
+RewriteRule ^(img/.+)\.(jpe?g|png)$ $1.webp [T=image/webp,E=acc_webp:1,L]
+&lt;/IfModule&gt;
+&lt;IfModule mod_headers.c&gt;
+Header append Vary Accept env=acc_webp
+Header append Vary Accept env=REDIRECT_acc_webp
+&lt;/IfModule&gt;
+&lt;IfModule mod_mime.c&gt;
+AddType image/webp .webp
+&lt;/IfModule&gt;
+# END acceseo-webp</pre>
+<p>Funciona también con las URL amigables: PrestaShop reescribe <code>/1-home_default/x.jpg</code> a <code>img/p/1/1-home_default.jpg</code>
+y, en la segunda pasada, esta regla entrega el .webp si existe. Al activarla se comprueba en vivo: portada sin error 500 y una foto
+que llega como <code>image/webp</code> con <code>Accept: image/webp</code> y como JPG sin él. Si algo falla, el .htaccess vuelve solo a como estaba.</p>
+
+<h2 id="d-servidor">Adaptarlo al servidor</h2>
+<h3>Nginx</h3>
+<p>Nginx no lee los .htaccess. Los modos que cambian la web funcionan igual (no necesitan reglas); la regla del catálogo hay que
+pasarla a la configuración del sitio:</p>
+<pre class="codigo">map $http_accept $acc_webp {
+    default "";
+    "~*image/webp" ".webp";
+}
+server {
+    # ... (dentro del server de la tienda, antes de las reglas de PrestaShop si van en location)
+    location ~* ^(?&lt;acc_base&gt;/img/.+)\.(?:jpe?g|png)$ {
+        add_header Vary Accept;
+        try_files $acc_base$acc_webp $uri =404;
+    }
+}
+# Si mime.types no conoce webp:  types { image/webp webp; }</pre>
+<p>Las reglas <code>rewrite ... last</code> de PrestaShop para las URL amigables vuelven a buscar <code>location</code>, así que también
+pasan por esta. Si la configuración limita extensiones en <code>/img/</code>, añadir <code>webp</code>.</p>
+<h3>Apache con PHP-FPM, LiteSpeed y OpenLiteSpeed</h3>
+<p>LiteSpeed lee los .htaccess (las reglas sirven tal cual; OpenLiteSpeed necesita reiniciar para leer cambios). Comprobar que
+<code>mod_rewrite</code> y <code>mod_headers</code> están activos (sin <code>mod_headers</code> falta la cabecera <code>Vary: Accept</code>,
+ver CDN).</p>
+<h3>Cortafuegos (WAF)</h3>
+<p>Si la web no responde al ayudante, la herramienta lo dice y no toca nada. Causas habituales: Wordfence, Imunify360,
+ModSecurity (reglas OWASP) o Cloudflare. El ayudante envía JSON por POST; al restaurar, ese JSON lleva HTML de las filas antiguas, lo que
+algunas reglas confunden con un ataque. Solución: permitir temporalmente la IP de quien usa la herramienta o la ruta
+<code>acc-opt-*.php</code> durante la operación.</p>
+<h3>CDN y cachés externas</h3>
+<ul>
+  <li>Al cambiar referencias (WordPress, contenido, estática) las URL son nuevas: el CDN no sirve nada viejo, solo hay que vaciar la caché de páginas HTML.</li>
+  <li>Con la regla del catálogo la URL no cambia y la respuesta depende de <code>Accept</code>. El CDN debe respetar <code>Vary: Accept</code>.
+    <b>Cloudflare, por defecto, no la respeta</b>: podría guardar el WebP y dárselo a un navegador que no lo acepta (hoy casi
+    ninguno) o al revés. Con Cloudflare, mejor su función Polish (WebP), su opción de variar por tipo de imagen si el plan la tiene,
+    o excluir <code>/img/</code> de la caché.</li>
+</ul>
+<h3>Permisos</h3>
+<p>Los archivos que sube la herramienta quedan con el usuario de la conexión (SFTP/FTP). Al reemplazar, se conservan los permisos del
+original. Si PHP corre con otro usuario y no puede borrar el ayudante, la herramienta lo borra por la conexión. Si el servidor no deja
+renombrar sobre un archivo existente (algunos FTP), se aparta el viejo, se renombra el nuevo y se borra el viejo.</p>
+<h3>Tiempo de ejecución</h3>
+<p>Cada llamada al ayudante trata 8 imágenes (<code>LOTE_PETICION</code> en <code>wordpress.py</code>) para no pasar del
+<code>max_execution_time</code> del hosting. En webs con tablas enormes se puede bajar.</p>
+
+<h2 id="d-restaurar">Restaurar</h2>
+<ul>
+  <li><b>Base de datos:</b> las filas se devuelven en orden inverso, solo si siguen con el valor que puso la herramienta.</li>
+  <li><b>Archivos:</b> se vuelven a subir los antiguos que se retiraron y se borran los .webp creados (solo si toda la base de datos se pudo restaurar).</li>
+  <li><b>Textos de la web estática:</b> por hash; si alguien cambió el archivo después, no se toca.</li>
+  <li><b>.htaccess:</b> si sigue como lo dejó la herramienta, vuelve el original; si alguien (o PrestaShop) lo cambió, se quita solo el bloque.</li>
+</ul>
+
+<h2 id="d-datos">Datos locales</h2>
+<p>Todo en <code>~/.optimizador-imagenes/</code> (o <code>$OPTIMIZADOR_DATOS</code>): <code>perfiles.json</code> (sin contraseñas),
+<code>known_hosts</code> y <code>certificados_ftp.json</code> (huellas confirmadas), <code>cache/</code> (descargas y simulaciones)
+y <code>copias/&lt;proyecto&gt;/&lt;lote&gt;/</code> con <code>registro.json</code>, los originales y las copias de los .htaccess.
+<b>No borrar la carpeta de copias</b> mientras se quiera poder restaurar.</p>
+
+<h2 id="d-api">API</h2>
+<table>
+  <tr><th>Ruta</th><th>Qué hace</th></tr>
+  <tr><td><code>GET /api/sistema</code></td><td>Versión, ImageMagick, pngquant, atajos.</td></tr>
+  <tr><td><code>GET/POST/DELETE /api/perfiles</code></td><td>Proyectos.</td></tr>
+  <tr><td><code>POST /api/conectar</code></td><td>Abre la conexión y devuelve el CMS detectado.</td></tr>
+  <tr><td><code>GET /api/cms/{proyecto}</code></td><td>Vuelve a detectar el CMS.</td></tr>
+  <tr><td><code>POST /api/listar</code>, <code>/api/simular</code>, <code>/api/aplicar</code>, <code>/api/restaurar</code></td><td>Trabajos en segundo plano. Devuelven un id.</td></tr>
+  <tr><td><code>POST /api/regla/simular</code>, <code>/api/regla/activar</code></td><td>Regla del catálogo de PrestaShop.</td></tr>
+  <tr><td><code>GET /api/trabajos/{id}?desde=n</code></td><td>Progreso y resultados nuevos.</td></tr>
+  <tr><td><code>GET /api/lotes/{proyecto}</code></td><td>Historial.</td></tr>
+</table>
+
+<h2 id="d-pruebas">Pruebas</h2>
+<pre class="codigo">pip install -r requirements-dev.txt
+pytest -q                                      # local, SFTP, FTP, FTPS y web estática
+
+# WordPress de prueba (http://localhost:8088)
+tests/wordpress/preparar.sh
+
+# PrestaShop 1.6, 1.7, 8 y Joomla 5 de prueba (puertos 8091-8094)
+docker compose -f tests/cms/docker-compose.yml up -d   # la primera vez tarda unos minutos
+tests/cms/preparar.sh
+pytest -q tests/test_cms.py</pre>
+<p>Las pruebas de CMS hacen el ciclo completo contra webs reales en Docker: simular (sin escribir), aplicar retirando los antiguos,
+comprobar en vivo que los .webp se sirven con <code>image/webp</code> y que las páginas los usan, y restaurar comprobando que archivos,
+filas y .htaccess quedan idénticos byte a byte. Incluyen trampas: un valor serializado, uno en JSON escapado, un señuelo con una ruta
+parecida que no debe cambiar, una imagen sin referencias y el slider que guarda solo el nombre.</p>
+
+<h2 id="d-ampliar">Añadir otro CMS</h2>
+<ol>
+  <li><code>detectar.py</code>: cómo reconocerlo, de dónde leer la versión y qué modos ofrecer.</li>
+  <li><code>ayudante_bd.php</code>, función <code>acc_opt_config()</code>: de qué archivo sale la conexión a la base de datos.
+    Opcional: tablas a saltar en <code>acc_opt_tablas()</code> y cachés en <code>acc_opt_cache()</code>.</li>
+  <li><code>contenido.py</code>, <code>paginas_de()</code>: qué URL pública corresponde a cada tabla, para la verificación en vivo.</li>
+  <li><code>config.ATAJOS</code>: carpetas típicas de imágenes.</li>
+  <li>Una web de prueba en <code>tests/cms/docker-compose.yml</code> y su prueba en <code>tests/test_cms.py</code>.</li>
+</ol>
+
+<h2 id="d-limites">Límites conocidos</h2>
+<ul>
+  <li>WordPress multisitio: no soportado todavía (la herramienta lo detecta y para).</li>
+  <li>PrestaShop multitienda: las rutas de imagen son las mismas para todas las tiendas, así que se cambian en todas.
+    La verificación en vivo solo mira la URL del proyecto.</li>
+  <li>Imágenes que el tema pone en sus plantillas o CSS (logo del tema, fondos): no están en la base de datos y no se convierten.
+    En webs con CMS, revisar a mano el tema si hace falta.</li>
+  <li>Drupal: implementado, pero sin web de prueba todavía. Probar primero en una copia.</li>
+  <li>Nombres de archivo con espacios o caracteres codificados (<code>%20</code>) en el contenido: no se reconocen como la misma ruta.</li>
+  <li>Imágenes animadas: no se convierten.</li>
+</ul>
+</div>

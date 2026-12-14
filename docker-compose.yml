@@ -1,0 +1,13 @@
+services:
+  optimizador:
+    build: .
+    image: acceseo/optimizador-imagenes
+    ports:
+      - "127.0.0.1:8080:8080"   # solo accesible desde este equipo
+    environment:
+      SSH_AUTH_SOCK: /ssh-agent
+    volumes:
+      - ${OPTIMIZADOR_DATOS:-~/.optimizador-imagenes}:/datos   # perfiles, copias e historial
+      - ~/.ssh:/root/.ssh:ro                                      # config y claves, solo lectura
+      - ${SSH_AUTH_SOCK:-/dev/null}:/ssh-agent                # agente SSH (si lo hay)
+      - ${CARPETA_LOCAL:-./ejemplo}:/local                    # opcional: carpeta local para pruebas

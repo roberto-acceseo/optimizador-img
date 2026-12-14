@@ -1,0 +1,32 @@
+# WordPress de prueba para el modo "Convertir a WebP en WordPress". Solo para desarrollo.
+name: optimizador-wp-prueba
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wp
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: wp-prueba
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+  wp:
+    image: wordpress:6.7.1-php8.2-apache
+    depends_on: [db]
+    ports: ["127.0.0.1:8088:80"]
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp-prueba
+      WORDPRESS_DB_NAME: wp
+    volumes: ["./sitio:/var/www/html"]
+  cli:
+    image: wordpress:cli-2.11.0-php8.2
+    depends_on: [wp]
+    user: "33:33"
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp-prueba
+      WORDPRESS_DB_NAME: wp
+    volumes: ["./sitio:/var/www/html", "./medios:/medios:ro"]
+    entrypoint: ["wp"]
+    profiles: ["cli"]

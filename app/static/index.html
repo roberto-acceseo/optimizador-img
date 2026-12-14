@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optimizador de imágenes · acceseo</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2306046A'/><circle cx='22' cy='10' r='4' fill='%231ED746'/><path d='M5 26l8-10 6 7 4-4 6 7z' fill='white'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="cabecera">
+  <div class="marca">
+    <img src="logo-acceseo.svg" alt="acceseo" class="logo">
+    <span class="sep"></span>
+    <h1>Optimizador de imágenes</h1>
+  </div>
+  <div class="sistema" id="sistema">Cargando...</div>
+</header>
+
+<div class="contenedor">
+  <aside class="lateral">
+    <h2>Proyectos</h2>
+    <ul id="perfiles" class="perfiles"></ul>
+    <button class="btn sec ancho" id="nuevoPerfil">+ Nuevo proyecto</button>
+    <button class="btn sec ancho enlace-docs" id="abrirDocs">Documentación técnica</button>
+
+    <form id="formPerfil" class="tarjeta oculto">
+      <h3 id="tituloForm">Nuevo proyecto</h3>
+      <label>Nombre<input name="nombre" required placeholder="Web del cliente"></label>
+      <label>Tipo
+        <select name="tipo">
+          <option value="sftp">Servidor (SSH / SFTP)</option>
+          <option value="ftp">Servidor (FTP / FTPS)</option>
+          <option value="local">Carpeta de este equipo</option>
+        </select>
+      </label>
+      <div class="remoto">
+        <label>Servidor<input name="host" list="sshHosts" placeholder="alias de ~/.ssh/config o dominio"></label>
+        <datalist id="sshHosts"></datalist>
+        <div class="fila2">
+          <label>Usuario<input name="usuario" placeholder="del ~/.ssh/config"></label>
+          <label>Puerto<input name="puerto" type="number" placeholder="22"></label>
+        </div>
+        <label class="solo-ssh">Clave privada <small>(opcional)</small><input name="clave" placeholder="~/.ssh/id_ed25519"></label>
+        <label class="solo-ftp">Cifrado
+          <select name="tls">
+            <option value="explicito">FTPS (FTP con TLS), recomendado</option>
+            <option value="no">FTP sin cifrar</option>
+          </select>
+        </label>
+        <p class="nota solo-ftp aviso-ftp oculto">Sin cifrar, la contraseña viaja en claro por la red. Úsalo solo si el hosting no admite FTPS.</p>
+      </div>
+      <label>Carpeta de la web <small>(opcional: si la dejas vacía, se busca sola al conectar)</small><input name="raiz" placeholder="Se busca sola al conectar"></label>
+      <label>URL de la web <small>(para convertir a WebP y cambiar la web)</small><input name="url" placeholder="https://www.dominio.com"></label>
+      <label>Tipo de web
+        <select name="cms">
+          <option value="">Detectar sola (recomendado)</option>
+          <option value="wordpress">WordPress</option>
+          <option value="prestashop">PrestaShop</option>
+          <option value="joomla">Joomla</option>
+          <option value="drupal">Drupal</option>
+          <option value="estatica">Web estática (HTML)</option>
+        </select>
+      </label>
+      <div class="acciones">
+        <button class="btn" type="submit">Guardar</button>
+        <button class="btn sec" type="button" id="cancelarPerfil">Cancelar</button>
+      </div>
+      <p class="nota">Las contraseñas no se guardan nunca. Si hay SSH, mejor SSH con clave.</p>
+    </form>
+  </aside>
+
+  <main class="principal">
+    <section id="vacio" class="tarjeta bienvenida">
+      <h2>Optimiza las imágenes de una web sin miedo</h2>
+      <ol class="pasos-intro">
+        <li><b>Lista</b> las imágenes del servidor y filtra las que pesan.</li>
+        <li><b>Simula</b>: se optimizan en tu equipo y ves el antes y el después. No se sube nada.</li>
+        <li><b>Aplica</b> solo las que elijas. Se guarda copia de cada original.</li>
+        <li>¿Algo no gusta? <b>Restaura</b> el lote entero o una imagen.</li>
+      </ol>
+      <p>Empieza eligiendo o creando un proyecto a la izquierda.</p>
+    </section>
+
+    <section id="docsSueltos" class="oculto">
+      <div class="titulo-proyecto"><h2>Documentación técnica</h2><button class="btn sec peq" id="cerrarDocs">Volver</button></div>
+      <div id="docsSueltosCuerpo"></div>
+    </section>
+
+    <section id="trabajo" class="oculto">
+      <div class="titulo-proyecto">
+        <h2 id="nombreProyecto"></h2>
+        <span id="estadoConexion" class="pastilla"></span>
+        <span id="cmsDetectado" class="pastilla cms oculto"></span>
+      </div>
+
+      <nav class="pestanas">
+        <button data-p="listar" class="activa">1 · Imágenes</button>
+        <button data-p="simulacion">2 · Simulación</button>
+        <button data-p="lotes">3 · Historial y restaurar</button>
+        <button data-p="docs" class="p-docs">Documentación</button>
+      </nav>
+
+      <!-- LISTAR -->
+      <div class="panel" id="p-listar">
+        <div class="tarjeta">
+          <div class="fila-raiz">
+            <label class="crece">Carpeta a revisar<input id="raiz" placeholder="/ruta/de/la/web/wp-content/uploads"></label>
+            <button class="btn sec" id="btnExplorarRaiz" type="button">Explorar</button>
+            <button class="btn" id="btnListar">Listar imágenes</button>
+          </div>
+          <div class="atajos" id="atajos"></div>
+          <p class="nota">¿Falla al subir? <button class="btn sec peq" id="btnDiag">Diagnosticar permisos</button>
+            Comprueba en las carpetas que usa la herramienta si existen, de quién son y si se puede escribir (sube un .txt de prueba y lo borra).</p>
+        </div>
+
+        <div class="tarjeta aviso-raiz oculto" id="avisoRaiz">
+          <p><b>No encuentro la web en la carpeta raíz del proyecto</b> (<code id="raizActual"></code>).
+            Suele estar en una subcarpeta como <code>httpdocs</code> o <code>public_html</code>.</p>
+          <button class="btn" id="btnBuscarWeb">Buscar la web</button>
+          <button class="btn sec" id="btnExplorarWeb">Elegir la carpeta a mano</button>
+        </div>
+
+        <div class="tarjeta tarjeta-wp oculto" id="tarjetaCatalogo">
+          <h3>Catálogo de PrestaShop (productos, categorías y marcas)</h3>
+          <p>PrestaShop monta la URL de estas fotos con <code>.jpg</code> fijo, así que no se cambian referencias. Se hace en dos pasos,
+            sin cambiar ninguna URL:</p>
+          <ol>
+            <li>Con <b>"Crear copia WebP al lado"</b>, crea <code>foto.webp</code> junto a cada <code>foto.jpg</code> de <code>img/p</code>, <code>img/c</code> y <code>img/m</code>.</li>
+            <li>Activa la <b>regla del servidor</b>: entrega el WebP a los navegadores que lo aceptan, con la misma URL. Los demás siguen recibiendo el JPG.</li>
+          </ol>
+          <p class="nota" id="notaCatalogo"></p>
+          <button class="btn sec" id="btnRegla">Revisar la regla del servidor</button>
+        </div>
+
+        <div id="zonaListado" class="oculto">
+          <div class="cifras" id="cifrasListado"></div>
+          <div class="tarjeta filtros">
+            <label>Buscar<input id="fTexto" placeholder="texto o -home_default"></label>
+            <label>Más de (kB)<input id="fMin" type="number" value="200" min="0"></label>
+            <div class="formatos"><span>Formato</span><div id="fFormatos"></div></div>
+            <label>Ordenar
+              <select id="fOrden">
+                <option value="peso-">Más pesadas primero</option><option value="peso+">Más ligeras primero</option>
+                <option value="fecha-">Más recientes primero</option><option value="fecha+">Más antiguas primero</option>
+                <option value="ruta+">Por ruta (A-Z)</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" id="fExcluirMini"> Ocultar miniaturas de PrestaShop</label>
+          </div>
+
+          <div class="tarjeta ajustes">
+            <h3>Ajustes de optimización</h3>
+            <div class="rejilla-ajustes">
+              <label>Qué hacer
+                <select id="aModo">
+                  <option value="mismo">Recomprimir (mismo nombre y formato)</option>
+                  <option value="webp">Crear copia WebP al lado (no toca el original)</option>
+                  <option value="wordpress">Convertir a WebP y cambiar la web (WordPress)</option>
+                </select>
+              </label>
+              <label>Calidad <b id="vCalidad">82</b><input id="aCalidad" type="range" min="50" max="95" value="82"></label>
+              <label class="no-wp">Ancho máximo (px)<input id="aAncho" type="number" value="2000" min="0" placeholder="0 = sin límite"></label>
+              <label class="no-wp">Alto máximo (px)<input id="aAlto" type="number" value="0" min="0" placeholder="0 = sin límite"></label>
+              <label class="check"><input type="checkbox" id="aMeta" checked> Quitar metadatos (EXIF, GPS...)</label>
+              <label class="check"><input type="checkbox" id="aProg" checked> JPG progresivo</label>
+              <label class="check"><input type="checkbox" id="aPngPerdida"> PNG con pérdida (paleta de colores, mucho más ligero)</label>
+            </div>
+            <div class="solo-cambio tarjeta-wp oculto">
+              <div id="explicaModo"></div>
+              <label class="check"><input type="checkbox" id="aRetirar"> Retirar los archivos antiguos (.jpg/.png) si la verificación va bien</label>
+              <p class="nota">Si no lo marcas, los antiguos se quedan en el servidor por si los enlaza alguien de fuera o Google Imágenes.
+                En los dos casos hay copia en tu equipo y se puede restaurar.</p>
+            </div>
+            <p class="nota aviso-wp no-wp"><b>Las URLs no cambian:</b> al recomprimir, cada imagen conserva su nombre, ruta y formato.
+              Ojo con el ancho máximo en WordPress: guarda las medidas de cada imagen en la base de datos y, si reduces
+              un original, seguirá creyendo que mide lo de antes. Para WordPress, lo seguro es dejarlo en 0.</p>
+            <p class="nota">Nunca se amplía una imagen. Los PNG se comprimen sin pérdida, salvo que marques "PNG con pérdida": entonces se reduce la paleta
+              de colores, mantiene el nombre .png y suele quitar un 60-80 %. Revisa en la simulación los logotipos y degradados.
+              Se conserva el perfil de color.</p>
+          </div>
+
+          <div class="barra-accion">
+            <span id="selInfo"></span>
+            <div>
+              <button class="btn sec" id="selTodo">Seleccionar las filtradas</button>
+              <button class="btn sec" id="selNada">Quitar selección</button>
+              <button class="btn verde" id="btnSimular">Simular selección</button>
+            </div>
+          </div>
+          <div class="tabla-wrap"><table class="tabla" id="tablaListado">
+            <thead><tr><th></th><th class="ordenable" data-o="ruta">Imagen</th><th class="num ordenable" data-o="peso">Peso</th><th>Formato</th><th class="ordenable" data-o="fecha">Modificada</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <button class="btn sec ancho oculto" id="masListado">Mostrar más</button>
+        </div>
+      </div>
+
+      <!-- SIMULACION -->
+      <div class="panel oculto" id="p-simulacion">
+        <div id="simVacia" class="tarjeta">Aún no hay simulación. Selecciona imágenes en la pestaña 1 y pulsa <b>Simular selección</b>.</div>
+        <div id="zonaSim" class="oculto">
+          <div class="cifras" id="cifrasSim"></div>
+          <div class="barra-accion">
+            <span id="simSelInfo"></span>
+            <div>
+              <button class="btn sec" id="simTodo">Marcar todas las que mejoran</button>
+              <button class="btn" id="btnAplicar">Aplicar en el servidor</button>
+            </div>
+          </div>
+          <div class="tabla-wrap"><table class="tabla" id="tablaSim">
+            <thead><tr><th></th><th>Vista</th><th>Imagen</th><th class="num">Antes</th><th class="num">Después</th><th class="num">Ahorro</th><th>Medidas</th><th>Estado</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+      </div>
+
+      <!-- DOCUMENTACION (se carga de docs.html) -->
+      <div class="panel oculto" id="p-docs"></div>
+
+      <!-- LOTES -->
+      <div class="panel oculto" id="p-lotes">
+        <div class="tarjeta">
+          <p>Cada vez que se aplica se crea un <b>lote</b> con la copia de los originales. Desde aquí se devuelven al servidor.
+            Si alguien ha cambiado la imagen después, no se toca.</p>
+          <p class="nota" id="rutaCopias"></p>
+        </div>
+        <div id="listaLotes"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="progreso" class="progreso oculto">
+  <div class="tarjeta">
+    <h3 id="progTitulo">Trabajando...</h3>
+    <div class="barra"><div id="progBarra"></div></div>
+    <p id="progTexto"></p>
+    <button class="btn sec" id="progCancelar">Cancelar</button>
+  </div>
+</div>
+
+<dialog id="dlg" class="dialogo">
+  <form method="dialog">
+    <h3 id="dlgTitulo"></h3>
+    <div id="dlgCuerpo"></div>
+    <div class="acciones derecha">
+      <button class="btn sec" value="no" id="dlgNo">Cancelar</button>
+      <button class="btn" value="si" id="dlgSi">Aceptar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="comparar" class="dialogo grande">
+  <form method="dialog">
+    <div class="cab-comparar"><h3 id="cmpTitulo"></h3><button class="btn sec">Cerrar</button></div>
+    <div class="comparador" id="comparador">
+      <img id="cmpAntes" alt="Original">
+      <div class="cmp-despues" id="cmpCapa"><img id="cmpDespues" alt="Optimizada"></div>
+      <input type="range" id="cmpSlider" min="0" max="100" value="50" aria-label="Comparar">
+      <span class="etq izq">Original</span><span class="etq der">Optimizada</span>
+    </div>
+    <p id="cmpInfo" class="nota"></p>
+  </form>
+</dialog>
+
+<div id="aviso" class="aviso oculto"></div>
+<script src="app.js"></script>
+</body>
+</html>

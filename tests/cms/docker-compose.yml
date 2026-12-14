@@ -1,0 +1,68 @@
+# Webs de prueba para los modos de PrestaShop y Joomla. Solo en este equipo (127.0.0.1).
+# Arranque: docker compose -f tests/cms/docker-compose.yml up -d   (la primera vez tarda unos minutos)
+# Apagar y borrar: docker compose -f tests/cms/docker-compose.yml down -v
+name: optimizador-cms-prueba
+services:
+  bd:
+    image: mariadb:10.6
+    environment:
+      MARIADB_ROOT_PASSWORD: prueba
+    command: --sql-mode=NO_ENGINE_SUBSTITUTION --max-allowed-packet=64M
+    volumes: ["./bases.sql:/docker-entrypoint-initdb.d/bases.sql:ro"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 30
+
+  ps16:
+    image: prestashop/prestashop:1.6
+    depends_on: {bd: {condition: service_healthy}}
+    ports: ["127.0.0.1:8091:80"]
+    environment: &ps
+      DB_SERVER: bd
+      DB_USER: root
+      DB_PASSWD: prueba
+      DB_NAME: ps16
+      PS_INSTALL_AUTO: "1"
+      PS_DOMAIN: localhost:8091
+      PS_FOLDER_ADMIN: admin-prueba
+      PS_FOLDER_INSTALL: install-borrado
+      ADMIN_MAIL: prueba@example.com
+      ADMIN_PASSWD: prueba1234
+    volumes: ["./ps16:/var/www/html"]
+
+  ps17:
+    image: prestashop/prestashop:1.7.8.11-apache
+    depends_on: {bd: {condition: service_healthy}}
+    ports: ["127.0.0.1:8092:80"]
+    environment:
+      <<: *ps
+      DB_NAME: ps17
+      PS_DOMAIN: localhost:8092
+    volumes: ["./ps17:/var/www/html"]
+
+  ps8:
+    image: prestashop/prestashop:8.1.7-apache
+    depends_on: {bd: {condition: service_healthy}}
+    ports: ["127.0.0.1:8093:80"]
+    environment:
+      <<: *ps
+      DB_NAME: ps8
+      PS_DOMAIN: localhost:8093
+    volumes: ["./ps8:/var/www/html"]
+
+  joomla:
+    image: joomla:5.2.3-php8.2-apache
+    depends_on: {bd: {condition: service_healthy}}
+    ports: ["127.0.0.1:8094:80"]
+    environment:
+      JOOMLA_DB_HOST: bd
+      JOOMLA_DB_USER: root
+      JOOMLA_DB_PASSWORD: prueba
+      JOOMLA_DB_NAME: joomla
+      JOOMLA_SITE_NAME: Prueba
+      JOOMLA_ADMIN_USER: Prueba
+      JOOMLA_ADMIN_USERNAME: prueba
+      JOOMLA_ADMIN_PASSWORD: prueba12345678
+      JOOMLA_ADMIN_EMAIL: prueba@example.com
+    volumes: ["./joomla:/var/www/html"]
